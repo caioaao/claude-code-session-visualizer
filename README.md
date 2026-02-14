@@ -4,6 +4,8 @@ A quick-and-dirty web UI to browse and visualize Claude Code session JSONL files
 
 **Disclaimer: This was 100% vibe-coded.** No tests, no types, no architecture. Just vibes.
 
+![](demo.png)
+
 ## Run
 
 ```bash
