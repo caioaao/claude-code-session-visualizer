@@ -1,0 +1,221 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Claude Code Session Visualizer</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <style>
+    .message-content pre { padding: 0.75rem; border-radius: 0.5rem; overflow-x: auto; background: #f8fafc; color: #1e293b; }
+    .message-content code { font-family: 'Monaco', 'Menlo', monospace; font-size: 0.875rem; }
+    .thinking-block { background: #f3f4f6; border-left: 3px solid #9ca3af; color: #374151; }
+    .thinking-block pre { background: white; color: #374151; padding: 0.75rem; border-radius: 0.25rem; }
+    .text-block { background: #fafafa; border-left: 3px solid #e5e7eb; }
+    .text-block pre { background: white; color: #1f2937; padding: 0.75rem; border-radius: 0.25rem; }
+    .tool-block { background: #eff6ff; border-left: 3px solid #3b82f6; color: #1e40af; }
+    .tool-block pre { background: white; color: #1f2937; }
+    .tool-result-block { background: #f0fdf4; border-left: 3px solid #22c55e; color: #166534; }
+    .tool-result-block pre { background: white; color: #1f2937; padding: 0.75rem; border-radius: 0.25rem; }
+    details summary { cursor: pointer; list-style: none; }
+    details summary::-webkit-details-marker { display: none; }
+    details summary::before { content: '▶ '; font-size: 0.7em; }
+    details[open] summary::before { content: '▼ '; }
+    .max-h-96 { max-height: 24rem; }
+    pre { font-family: 'Monaco', 'Menlo', 'Consolas', monospace; }
+  </style>
+</head>
+<body class="bg-gray-100 min-h-screen">
+  <div class="flex h-screen">
+    <!-- Sidebar -->
+    <div class="w-80 bg-white border-r overflow-y-auto flex flex-col">
+      <div class="p-4 border-b bg-gray-50">
+        <h1 class="font-bold text-lg">Session Visualizer</h1>
+      </div>
+      <div class="p-4 border-b">
+        <label class="block text-sm font-medium text-gray-700 mb-2">Project</label>
+        <select id="projectSelect" class="w-full border rounded-md p-2 text-sm">
+          <option value="">Select a project...</option>
+        </select>
+      </div>
+      <div class="flex-1 overflow-y-auto">
+        <div id="sessionList" class="p-2"></div>
+      </div>
+    </div>
+
+    <!-- Main content -->
+    <div class="flex-1 overflow-y-auto">
+      <div id="messages" class="max-w-4xl mx-auto p-6 space-y-4"></div>
+    </div>
+  </div>
+
+  <script>
+    const projectSelect = document.getElementById('projectSelect');
+    const sessionList = document.getElementById('sessionList');
+    const messagesDiv = document.getElementById('messages');
+
+    // Load projects
+    async function loadProjects() {
+      const res = await fetch('/api/projects');
+      const projects = await res.json();
+      projects.forEach(p => {
+        const opt = document.createElement('option');
+        opt.value = p.name;
+        opt.textContent = p.displayName;
+        projectSelect.appendChild(opt);
+      });
+    }
+
+    // Load sessions for a project
+    async function loadSessions(project) {
+      sessionList.innerHTML = '<div class="text-gray-500 text-sm p-2">Loading...</div>';
+      const res = await fetch(`/api/sessions/${encodeURIComponent(project)}`);
+      const sessions = await res.json();
+      sessionList.innerHTML = '';
+      sessions.forEach(s => {
+        const div = document.createElement('div');
+        div.className = 'p-2 hover:bg-gray-100 rounded cursor-pointer text-sm';
+        div.innerHTML = `
+          <div class="font-medium truncate">${s.name}</div>
+          <div class="text-xs text-gray-500">${new Date(s.modified).toLocaleString()} - ${formatSize(s.size)}</div>
+        `;
+        div.onclick = () => loadSession(project, s.name);
+        sessionList.appendChild(div);
+      });
+    }
+
+    // Load and display a session
+    async function loadSession(project, session) {
+      messagesDiv.innerHTML = '<div class="text-gray-500">Loading session...</div>';
+      const res = await fetch(`/api/session/${encodeURIComponent(project)}/${encodeURIComponent(session)}`);
+      const messages = await res.json();
+      renderMessages(messages);
+    }
+
+    // Render messages
+    function renderMessages(messages) {
+      messagesDiv.innerHTML = '';
+
+      // Filter to only user/assistant messages
+      const filtered = messages.filter(m => m.type === 'user' || m.type === 'assistant');
+
+      filtered.forEach(msg => {
+        const div = document.createElement('div');
+
+        if (msg.type === 'user') {
+          div.className = 'bg-white rounded-lg shadow p-4';
+          div.innerHTML = `
+            <div class="flex items-center gap-2 mb-2">
+              <span class="bg-green-100 text-green-800 text-xs font-medium px-2 py-1 rounded">User</span>
+              <span class="text-xs text-gray-500">${formatTime(msg.timestamp)}</span>
+            </div>
+            <div class="message-content">${renderContent(msg.message?.content)}</div>
+          `;
+        } else if (msg.type === 'assistant') {
+          div.className = 'bg-white rounded-lg shadow p-4';
+          const model = msg.message?.model || 'unknown';
+          const usage = msg.message?.usage;
+          const usageStr = usage ? `${usage.input_tokens || 0} in / ${usage.output_tokens || 0} out` : '';
+
+          div.innerHTML = `
+            <div class="flex items-center gap-2 mb-2 flex-wrap">
+              <span class="bg-blue-100 text-blue-800 text-xs font-medium px-2 py-1 rounded">Assistant</span>
+              <span class="text-xs text-gray-500">${formatTime(msg.timestamp)}</span>
+              <span class="text-xs text-gray-400">${model}</span>
+              ${usageStr ? `<span class="text-xs text-gray-400">${usageStr}</span>` : ''}
+            </div>
+            <div class="message-content space-y-3">${renderAssistantContent(msg.message?.content)}</div>
+          `;
+        }
+
+        messagesDiv.appendChild(div);
+      });
+    }
+
+    // Render content (string or array)
+    function renderContent(content) {
+      if (!content) return '<span class="text-gray-400">Empty</span>';
+      if (typeof content === 'string') {
+        return `<div class="text-block p-3 rounded">
+          <pre class="text-sm whitespace-pre-wrap">${escapeHtml(content)}</pre>
+        </div>`;
+      }
+      if (Array.isArray(content)) {
+        return content.map(c => {
+          if (c.type === 'tool_result') {
+            const text = typeof c.content === 'string' ? c.content : JSON.stringify(c.content, null, 2);
+            const truncated = text.length > 500;
+            const preview = truncated ? text.slice(0, 500) + '...' : text;
+            return `<details class="tool-result-block p-3 rounded my-2" open>
+              <summary class="text-xs font-medium text-green-700 cursor-pointer">
+                Tool Result <span class="text-green-600 font-normal">(${text.length} chars)</span>
+              </summary>
+              <pre class="text-xs whitespace-pre-wrap mt-2 max-h-96 overflow-auto">${escapeHtml(text)}</pre>
+            </details>`;
+          }
+          if (c.type === 'text') return escapeHtml(c.text).replace(/\n/g, '<br>');
+          return escapeHtml(JSON.stringify(c));
+        }).join('');
+      }
+      return escapeHtml(JSON.stringify(content));
+    }
+
+    // Render assistant content with special handling
+    function renderAssistantContent(content) {
+      if (!content) return '<span class="text-gray-400">Empty</span>';
+      if (!Array.isArray(content)) return escapeHtml(String(content));
+
+      return content.map(c => {
+        if (c.type === 'thinking') {
+          return `<details class="thinking-block p-3 rounded" open>
+            <summary class="text-xs font-medium text-gray-600 flex items-center gap-1">
+              <span>Thinking</span>
+              <span class="text-gray-400">(${c.thinking?.length || 0} chars)</span>
+            </summary>
+            <pre class="text-xs whitespace-pre-wrap mt-2 text-gray-700">${escapeHtml(c.thinking || '')}</pre>
+          </details>`;
+        }
+        if (c.type === 'tool_use') {
+          const inputStr = JSON.stringify(c.input, null, 2);
+          return `<details class="tool-block p-3 rounded" open>
+            <summary class="text-sm font-medium text-blue-700">
+              Tool: ${escapeHtml(c.name)} <span class="text-blue-500 font-normal text-xs">(${inputStr.length} chars)</span>
+            </summary>
+            <pre class="text-xs whitespace-pre-wrap mt-2 bg-white p-2 rounded max-h-96 overflow-auto">${escapeHtml(inputStr)}</pre>
+          </details>`;
+        }
+        if (c.type === 'text') {
+          return `<div class="text-block p-3 rounded">
+            <pre class="text-sm whitespace-pre-wrap">${escapeHtml(c.text)}</pre>
+          </div>`;
+        }
+        return `<pre class="text-xs">${escapeHtml(JSON.stringify(c, null, 2))}</pre>`;
+      }).join('');
+    }
+
+    // Helpers
+    function escapeHtml(str) {
+      if (!str) return '';
+      return String(str).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+    }
+
+    function formatTime(ts) {
+      if (!ts) return '';
+      return new Date(ts).toLocaleString();
+    }
+
+    function formatSize(bytes) {
+      if (bytes < 1024) return bytes + ' B';
+      if (bytes < 1024 * 1024) return (bytes / 1024).toFixed(1) + ' KB';
+      return (bytes / (1024 * 1024)).toFixed(1) + ' MB';
+    }
+
+    // Event listeners
+    projectSelect.addEventListener('change', (e) => {
+      if (e.target.value) loadSessions(e.target.value);
+    });
+
+    // Init
+    loadProjects();
+  </script>
+</body>
+</html>
